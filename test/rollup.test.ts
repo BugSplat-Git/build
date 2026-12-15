@@ -146,6 +146,17 @@ describe.each([
     expect(files[0]!.code.split('fred-option')).toHaveLength(4);
   });
 
+  it('leaves process.env.BUGSPLAT_DATABASE alone where process is a local binding', async () => {
+    const { files } = await build('inline-shadowed', { database: 'fred-option' }, undefined, {
+      input: 'database-shadowed.js',
+    });
+
+    const code = files[0]!.code;
+    expect(code).toContain('const database = "fred-option";');
+    expect(code.split('fred-option')).toHaveLength(2);
+    expect(code.split('process.env.BUGSPLAT_DATABASE')).toHaveLength(7);
+  });
+
   it('replaces process.env.BUGSPLAT_DATABASE in a module that a later plugin compiles to JavaScript', async () => {
     const stripTypes: Plugin = {
       name: 'strip-types',

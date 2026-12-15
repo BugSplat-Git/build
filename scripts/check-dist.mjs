@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { rollup } from 'rollup';
 
 const require = createRequire(import.meta.url);
@@ -33,7 +33,7 @@ for (const [subpath, names] of Object.entries(expectedExports)) {
   for (const condition of ['import', 'require']) {
     const file = path.join(packageRoot, target[condition].default);
     assert.ok(readFileSync(path.join(packageRoot, target[condition].types), 'utf8').length > 0);
-    const loaded = condition === 'import' ? await import(file) : require(file);
+    const loaded = condition === 'import' ? await import(pathToFileURL(file).href) : require(file);
     const actual = Object.keys(loaded).filter((name) => name !== '__esModule' && name !== 'module.exports').sort();
     assert.deepEqual(actual, [...names].sort(), `${subpath} (${condition})`);
     if (names.includes('default')) {

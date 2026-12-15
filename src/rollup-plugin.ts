@@ -91,13 +91,118 @@ function isDatabaseExpression(node: unknown, depth = DATABASE_EXPRESSION_NAMES.l
   );
 }
 
+const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+
+function children(node: AstNode): AstNode[] {
+  return Object.values(node).flatMap((value) => (Array.isArray(value) ? value : [value])).filter(isAstNode);
+}
+
+/** The names a binding pattern (`a`, `{ a, b: [c] }`, `d = 1`, `...e`) declares. */
+function patternNames(pattern: unknown, names: string[] = []): string[] {
+  if (!isAstNode(pattern)) {
+    return names;
+  }
+  switch (pattern.type) {
+    case 'Identifier':
+      names.push(pattern.name as string);
+      break;
+    case 'ObjectPattern':
+      for (const property of pattern.properties as AstNode[]) {
+        patternNames(property.type === 'RestElement' ? property.argument : property.value, names);
+      }
+      break;
+    case 'ArrayPattern':
+      for (const element of pattern.elements as unknown[]) {
+        patternNames(element, names);
+      }
+      break;
+    case 'AssignmentPattern':
+      patternNames(pattern.left, names);
+      break;
+    case 'RestElement':
+      patternNames(pattern.argument, names);
+      break;
+  }
+  return names;
+}
+
+/** The names `var` declares below a node, not counting those inside nested functions. */
+function varNames(node: AstNode, names: string[] = []): string[] {
+  if (node.type === 'VariableDeclaration' && node.kind === 'var') {
+    for (const declarator of node.declarations as AstNode[]) {
+      patternNames(declarator.id, names);
+    }
+  }
+  for (const child of children(node)) {
+    if (!FUNCTION_TYPES.has(child.type)) {
+      varNames(child, names);
+    }
+  }
+  return names;
+}
+
+/** The names a statement declares in the block that holds it (`let`, `const`, `class`, `function`, `import`). */
+function lexicalNames(statement: unknown): string[] {
+  if (!isAstNode(statement)) {
+    return [];
+  }
+  switch (statement.type) {
+    case 'VariableDeclaration':
+      return (statement.declarations as AstNode[]).flatMap((declarator) => patternNames(declarator.id));
+    case 'FunctionDeclaration':
+    case 'ClassDeclaration':
+      return patternNames(statement.id);
+    case 'ImportDeclaration':
+      return (statement.specifiers as AstNode[]).flatMap((specifier) => patternNames(specifier.local));
+    case 'ExportNamedDeclaration':
+    case 'ExportDefaultDeclaration':
+      return lexicalNames(statement.declaration);
+    default:
+      return [];
+  }
+}
+
+/** The names a node declares for the code inside it, if it starts a scope. */
+function scopeNames(node: AstNode): string[] {
+  switch (node.type) {
+    case 'Program':
+      return [...varNames(node), ...(node.body as AstNode[]).flatMap(lexicalNames)];
+    case 'FunctionDeclaration':
+    case 'FunctionExpression':
+    case 'ArrowFunctionExpression':
+      return [
+        ...(node.type === 'FunctionExpression' ? patternNames(node.id) : []),
+        ...(node.params as AstNode[]).flatMap((param) => patternNames(param)),
+        ...(isAstNode(node.body) && node.body.type === 'BlockStatement' ? varNames(node.body) : []),
+      ];
+    case 'ClassExpression':
+      return patternNames(node.id);
+    case 'BlockStatement':
+    case 'StaticBlock':
+      return (node.body as AstNode[]).flatMap(lexicalNames);
+    case 'SwitchStatement':
+      return (node.cases as AstNode[]).flatMap((switchCase) => (switchCase.consequent as AstNode[]).flatMap(lexicalNames));
+    case 'ForStatement':
+      return lexicalNames(node.init);
+    case 'ForInStatement':
+    case 'ForOfStatement':
+      return lexicalNames(node.left);
+    case 'CatchClause':
+      return patternNames(node.param);
+    default:
+      return [];
+  }
+}
+
 /**
  * Collects the places below a node where `process.env.BUGSPLAT_DATABASE` is read. A place where
- * it is written to (the target of an assignment, the operand of `delete`) is not one of them.
+ * it is written to (the target of an assignment, the operand of `delete`) is not one of them, and
+ * neither is one where `process` is a local binding rather than the global.
  */
-function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = []): AstNode[] {
+function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = [], shadowed = false): AstNode[] {
+  shadowed ||= scopeNames(node).includes(DATABASE_EXPRESSION_NAMES[0]!);
   if (isDatabaseExpression(node)) {
-    if (!written) {
+    if (!written && !shadowed) {
       reads.push(node);
     }
     return reads;
@@ -110,7 +215,7 @@ function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = []
       (written && node.type === 'Property' && key === 'value');
     for (const child of Array.isArray(value) ? value : [value]) {
       if (isAstNode(child)) {
-        findDatabaseReads(child, childIsWritten, reads);
+        findDatabaseReads(child, childIsWritten, reads, shadowed);
       }
     }
   }
