@@ -126,7 +126,10 @@ function patternNames(pattern: unknown, names: string[] = []): string[] {
   return names;
 }
 
-/** The names `var` declares below a node, not counting those inside nested functions. */
+/**
+ * The names `var` declares below a node, not counting those inside nested functions or class
+ * static blocks, which hoist them to their own scope.
+ */
 function varNames(node: AstNode, names: string[] = []): string[] {
   if (node.type === 'VariableDeclaration' && node.kind === 'var') {
     for (const declarator of node.declarations as AstNode[]) {
@@ -134,7 +137,7 @@ function varNames(node: AstNode, names: string[] = []): string[] {
     }
   }
   for (const child of children(node)) {
-    if (!FUNCTION_TYPES.has(child.type)) {
+    if (!FUNCTION_TYPES.has(child.type) && child.type !== 'StaticBlock') {
       varNames(child, names);
     }
   }
@@ -170,16 +173,18 @@ function scopeNames(node: AstNode): string[] {
     case 'FunctionDeclaration':
     case 'FunctionExpression':
     case 'ArrowFunctionExpression':
+      // The body's `var` names are added for the body only (see findDatabaseReads): default
+      // parameter values cannot see them.
       return [
         ...(node.type === 'FunctionExpression' ? patternNames(node.id) : []),
         ...(node.params as AstNode[]).flatMap((param) => patternNames(param)),
-        ...(isAstNode(node.body) && node.body.type === 'BlockStatement' ? varNames(node.body) : []),
       ];
     case 'ClassExpression':
       return patternNames(node.id);
     case 'BlockStatement':
-    case 'StaticBlock':
       return (node.body as AstNode[]).flatMap(lexicalNames);
+    case 'StaticBlock':
+      return [...varNames(node), ...(node.body as AstNode[]).flatMap(lexicalNames)];
     case 'SwitchStatement':
       return (node.cases as AstNode[]).flatMap((switchCase) => (switchCase.consequent as AstNode[]).flatMap(lexicalNames));
     case 'ForStatement':
@@ -207,6 +212,12 @@ function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = []
     }
     return reads;
   }
+  const bodyShadowed =
+    shadowed ||
+    (FUNCTION_TYPES.has(node.type) &&
+      isAstNode(node.body) &&
+      node.body.type === 'BlockStatement' &&
+      varNames(node.body).includes(DATABASE_EXPRESSION_NAMES[0]!));
   for (const [key, value] of Object.entries(node)) {
     const childIsWritten =
       WRITTEN_CHILD[node.type] === key ||
@@ -215,7 +226,7 @@ function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = []
       (written && node.type === 'Property' && key === 'value');
     for (const child of Array.isArray(value) ? value : [value]) {
       if (isAstNode(child)) {
-        findDatabaseReads(child, childIsWritten, reads, shadowed);
+        findDatabaseReads(child, childIsWritten, reads, key === 'body' ? bodyShadowed : shadowed);
       }
     }
   }

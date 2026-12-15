@@ -157,6 +157,17 @@ describe.each([
     expect(code.split('process.env.BUGSPLAT_DATABASE')).toHaveLength(7);
   });
 
+  it('replaces reads that a var in a static block or a function body does not shadow', async () => {
+    const { files } = await build('inline-scopes', { database: 'fred-option' }, undefined, {
+      input: 'database-scopes.js',
+    });
+
+    const code = files[0]!.code;
+    expect(code).toContain('function lookup(database = "fred-option")');
+    expect(code).toContain('const database = "fred-option";');
+    expect(code).toContain('Holder.local = process.env.BUGSPLAT_DATABASE;');
+  });
+
   it('replaces process.env.BUGSPLAT_DATABASE in a module that a later plugin compiles to JavaScript', async () => {
     const stripTypes: Plugin = {
       name: 'strip-types',
