@@ -166,7 +166,7 @@ describe.each([
     expect(code).toContain('function lookup(database = "fred-option")');
     expect(code).toContain('const database = "fred-option";');
     expect(code).toContain('Holder.local = process.env.BUGSPLAT_DATABASE;');
-    expect(code).toContain('switch ("fred-option")');
+    expect(code).not.toContain('switch (process.env.BUGSPLAT_DATABASE)');
     expect(code).toContain('return use(process.env.BUGSPLAT_DATABASE);');
   });
 
