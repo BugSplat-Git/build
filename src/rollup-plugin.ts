@@ -205,7 +205,12 @@ function scopeNames(node: AstNode): string[] {
  * neither is one where `process` is a local binding rather than the global.
  */
 function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = [], shadowed = false): AstNode[] {
-  shadowed ||= scopeNames(node).includes(DATABASE_EXPRESSION_NAMES[0]!);
+  const declares = scopeNames(node).includes(DATABASE_EXPRESSION_NAMES[0]!);
+  // A switch's case bindings are not in scope for its discriminant, only for its cases.
+  const casesShadowed = shadowed || declares;
+  if (node.type !== 'SwitchStatement') {
+    shadowed ||= declares;
+  }
   if (isDatabaseExpression(node)) {
     if (!written && !shadowed) {
       reads.push(node);
@@ -226,7 +231,8 @@ function findDatabaseReads(node: AstNode, written = false, reads: AstNode[] = []
       (written && node.type === 'Property' && key === 'value');
     for (const child of Array.isArray(value) ? value : [value]) {
       if (isAstNode(child)) {
-        findDatabaseReads(child, childIsWritten, reads, key === 'body' ? bodyShadowed : shadowed);
+        const childShadowed = key === 'body' ? bodyShadowed : key === 'cases' ? casesShadowed : shadowed;
+        findDatabaseReads(child, childIsWritten, reads, childShadowed);
       }
     }
   }

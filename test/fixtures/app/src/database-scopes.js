@@ -12,3 +12,20 @@ export function lookup(database = process.env.BUGSPLAT_DATABASE) {
 }
 
 export const database = process.env.BUGSPLAT_DATABASE;
+
+export function pick() {
+  switch (process.env.BUGSPLAT_DATABASE) {
+    default: {
+      const process = { env: {} };
+      return process.env.BUGSPLAT_DATABASE;
+    }
+  }
+}
+
+export function pickWithCaseBinding(use) {
+  switch (process.env.BUGSPLAT_DATABASE) {
+    default:
+      const process = { env: {} };
+      return use(process.env.BUGSPLAT_DATABASE);
+  }
+}
